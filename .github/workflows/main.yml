@@ -43,10 +43,32 @@ jobs:
           test -s app/google-services.json
           echo "app/google-services.json created successfully."
 
+      - name: Generate Release Keystore in CI
+        env:
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          : "${STORE_PASSWORD:=android123}"
+          : "${KEY_PASSWORD:=android123}"
+          keytool -genkeypair -v \
+            -keystore my-upload-key.jks \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -alias upload \
+            -storepass "$STORE_PASSWORD" \
+            -keypass "$KEY_PASSWORD" \
+            -dname "CN=RainyFocus, OU=App, O=RainyFocus, L=Colombo, ST=Western, C=LK"
+          test -s my-upload-key.jks
+          echo "my-upload-key.jks generated on GitHub runner."
+
       - name: Grant Execute Permission to gradlew
         run: chmod +x gradlew
 
       - name: Build Android Release APK
+        env:
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: ./gradlew assembleRelease
 
       - name: Collect Built APKs
