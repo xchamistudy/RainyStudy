@@ -35,49 +35,79 @@ jobs:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
           if [ -z "$GOOGLE_SERVICES_JSON" ]; then
-            echo "Error: GOOGLE_SERVICES_JSON secret is missing or empty."
+            echo "=========================================="
+            echo "ERROR: GOOGLE_SERVICES_JSON secret is missing or empty."
+            echo "Add your google-services.json content under Settings > Secrets and variables > Actions > GOOGLE_SERVICES_JSON"
+            echo "=========================================="
             exit 1
           fi
           mkdir -p app
           printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
-          test -s app/google-services.json
-          echo "app/google-services.json created successfully."
+          if [ ! -s app/google-services.json ]; then
+            echo "ERROR: app/google-services.json is empty after writing."
+            exit 1
+          fi
+          echo "app/google-services.json created successfully ($(wc -c < app/google-services.json) bytes)."
 
       - name: Generate Release Keystore in CI
-        env:
-          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          : "${STORE_PASSWORD:=android123}"
-          : "${KEY_PASSWORD:=android123}"
+          AUTO_PASS=$(openssl rand -hex 12)
+          echo "STORE_PASSWORD=$AUTO_PASS" >> "$GITHUB_ENV"
+          echo "KEY_PASSWORD=$AUTO_PASS" >> "$GITHUB_ENV"
           keytool -genkeypair -v \
             -keystore my-upload-key.jks \
             -keyalg RSA \
             -keysize 2048 \
             -validity 10000 \
             -alias upload \
-            -storepass "$STORE_PASSWORD" \
-            -keypass "$KEY_PASSWORD" \
+            -storepass "$AUTO_PASS" \
+            -keypass "$AUTO_PASS" \
             -dname "CN=RainyFocus, OU=App, O=RainyFocus, L=Colombo, ST=Western, C=LK"
-          test -s my-upload-key.jks
-          echo "my-upload-key.jks generated on GitHub runner."
+          if [ ! -s my-upload-key.jks ]; then
+            echo "ERROR: Failed to generate my-upload-key.jks"
+            exit 1
+          fi
+          echo "my-upload-key.jks generated successfully with auto password."
 
       - name: Grant Execute Permission to gradlew
         run: chmod +x gradlew
 
       - name: Build Android Release APK
-        env:
-          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: ./gradlew assembleRelease
+        run: |
+          set +e
+          ./gradlew assembleRelease --stacktrace --continue > build_output.log 2>&1
+          GRADLE_EXIT=$?
+          set -e
+
+          if [ "$GRADLE_EXIT" -ne 0 ]; then
+            echo "=========================================="
+            echo "COPYABLE ERROR SUMMARY START (Exit code: $GRADLE_EXIT)"
+            echo "=========================================="
+            grep -E "FAILURE:|What went wrong:|Execution failed for task|e: |error:|Caused by:|KeytoolException|Unresolved reference" build_output.log | tail -n 80 || true
+            echo "=========================================="
+            echo "FULL LOG TAIL START (Last 120 lines)"
+            echo "=========================================="
+            tail -n 120 build_output.log
+            echo "=========================================="
+            echo "FULL LOG TAIL END"
+            echo "=========================================="
+            exit "$GRADLE_EXIT"
+          fi
+
+          tail -n 40 build_output.log
 
       - name: Collect Built APKs
         run: |
           mkdir -p release_apks
           find app/build/outputs/apk -name "*.apk" -exec cp {} release_apks/ \;
           ls -lh release_apks/
+          if [ -z "$(ls -A release_apks/)" ]; then
+            echo "ERROR: No APK files were produced in app/build/outputs/apk."
+            exit 1
+          fi
 
       - name: Upload APK Artifacts
+        if: always() && hashFiles('release_apks/*.apk') != ''
         uses: actions/upload-artifact@v4
         with:
           name: RainyFocus-Android-APKs
@@ -85,7 +115,7 @@ jobs:
           retention-days: 30
 
       - name: Publish GitHub Release (When Tag Provided)
-        if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.release_tag != '' }}
+        if: ${{ success() && github.event_name == 'workflow_dispatch' && github.event.inputs.release_tag != '' }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event.inputs.release_tag }}
