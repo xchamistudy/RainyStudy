@@ -30,17 +30,18 @@ jobs:
           java-version: '17'
           cache: 'gradle'
 
-      - name: Decode Firebase google-services.json (If Secret Exists)
+      - name: Decode Firebase google-services.json
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
-          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
-            mkdir -p app
-            echo "$GOOGLE_SERVICES_JSON" | base64 --decode > app/google-services.json
-            echo "app/google-services.json decoded successfully."
-          else
-            echo "GOOGLE_SERVICES_JSON secret not set. Skipping Firebase config decoding."
+          if [ -z "$GOOGLE_SERVICES_JSON" ]; then
+            echo "Error: GOOGLE_SERVICES_JSON secret is missing or empty."
+            exit 1
           fi
+          mkdir -p app
+          printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '[:space:]' | base64 --decode > app/google-services.json
+          test -s app/google-services.json
+          echo "app/google-services.json decoded successfully."
 
       - name: Grant Execute Permission to gradlew
         run: chmod +x gradlew
